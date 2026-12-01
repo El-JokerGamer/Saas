@@ -1,3 +1,6 @@
 node_modules/
 .env
 .DS_Store
+# الصور المرفوعة من مدير الفرع بيانات تشغيلية وقت التشغيل فقط، وليست ملفات ريبو
+public/uploads/*
+!public/uploads/.gitkeep

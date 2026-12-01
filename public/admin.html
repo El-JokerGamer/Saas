@@ -9,13 +9,14 @@
 <body>
 <header class="top">
   <div class="container">
-    <a class="logo" href="index.html">[اسم المنصة]<small>منصة إدارة المطاعم عبر QR</small></a>
-    <nav><a href="index.html">الرئيسية</a><a href="manager.html">مدير المطعم</a></nav>
+    <a class="logo" href="/">[اسم المنصة]<small>منصة إدارة المطاعم عبر QR</small></a>
+    <nav><a href="/">الرئيسية</a><a href="/manager">مدير المطعم</a></nav>
   </div>
 </header>
 <main class="container">
   <h1>🛡️ المشرف العام (Super Admin)</h1>
   <p class="muted">إدارة جميع المطاعم المشتركة، وتفعيل الحسابات أو إيقافها، وعرض إحصائيات المنصة الشاملة.</p>
+  <div id="setupBanner"></div>
 
   <section>
     <h2>إحصائيات المنصة</h2>
@@ -27,35 +28,38 @@
     <div id="restaurants"></div>
   </section>
 </main>
-<footer>التفعيل والإيقاف يُحفظان محليًا في متصفحك في النسخة التجريبية</footer>
+<footer>البيانات تُحفظ في قاعدة البيانات (Supabase) — التفعيل والإيقاف يسريان على كل المطاعم فورًا</footer>
 <script src="data.js"></script>
 <script src="app.js"></script>
 <script>
 (function () {
-  function render() {
-    const rs = QR.getRestaurants();
-    const orders = QR.getOrders();
+  async function render() {
+    if (!(await QR.isConfigured())) {
+      document.getElementById('setupBanner').innerHTML =
+        '<div class="card" style="border-color:#f59e0b;background:#fffbeb"><strong>قاعدة البيانات غير مُهيأة بعد.</strong><br><span class="muted">' + QR.SETUP_MSG + '</span></div>';
+    }
+    const res = await QR.getRestaurants();
+    const rs = res.restaurants;
+    const orders = await QR.getOrders();
     const revenue = orders.filter((o) => o.status === 'served').reduce((s, o) => s + o.total, 0);
     document.getElementById('stats').innerHTML = `
       <div class="card"><div class="stat">${rs.length}</div><div class="muted">مطعم مشترك</div></div>
       <div class="card"><div class="stat">${rs.filter((r) => r.isActive).length}</div><div class="muted">مطعم مفعّل</div></div>
       <div class="card"><div class="stat">${orders.length}</div><div class="muted">إجمالي الطلبات</div></div>
       <div class="card"><div class="stat">${QR.fmt(revenue)}</div><div class="muted">إيراد الطلبات المقدَّمة</div></div>`;
-    document.getElementById('restaurants').innerHTML = rs.map((r) => {
+    document.getElementById('restaurants').innerHTML = rs.length ? rs.map((r) => {
       const ro = orders.filter((o) => o.restaurantId === r.id);
       return `<div class="card" style="margin-bottom:12px">
         <div class="menu-item"><div><strong>${QR.esc(r.name)}</strong><br><span class="muted">${QR.esc(r.description || '')}</span></div>
         <span class="pill ${r.isActive ? 'on' : 'off'}">${r.isActive ? 'مفعّل' : 'موقوف'}</span></div>
-        <p class="muted">${ro.length} طلب · ${r.tables.length} طاولة · <a href="menu.html?restaurant=${r.id}&table=1">فتح القائمة</a> · <a href="manager.html?restaurant=${r.id}">لوحة المدير</a></p>
-        <button class="btn ${r.isActive ? 'ghost' : ''}" onclick="toggle('${r.id}')">${r.isActive ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button>
+        <p class="muted">${ro.length} طلب · ${(r.tables || []).length} طاولة · <a href="/menu?restaurant=${r.id}&table=1">فتح القائمة</a> · <a href="/manager?restaurant=${r.id}">لوحة المدير</a></p>
+        <button class="btn ${r.isActive ? 'ghost' : ''}" onclick="toggle('${r.id}', ${r.isActive})">${r.isActive ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button>
       </div>`;
-    }).join('');
+    }).join('') : '<p class="muted">لا توجد مطاعم مشتركة بعد — أضف أول مطعم من لوحة المدير.</p>';
   }
-  window.toggle = (id) => {
-    const rs = QR.getRestaurants();
-    const r = rs.find((x) => x.id === id);
-    if (r) { r.isActive = !r.isActive; QR.saveRestaurants(rs); }
-    render();
+  window.toggle = async (id, isActive) => {
+    try { await QR.setRestaurantActive(id, !isActive); render(); }
+    catch (e) { alert('تعذّر تحديث الحساب: ' + e.message); }
   };
   render();
   QR.onOrdersChange(render);

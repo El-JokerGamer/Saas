@@ -94,6 +94,21 @@ label { font-weight: 700; font-size: 0.95rem; }
 .qr img { border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 6px; max-width: 100%; }
 .stat { font-size: 2rem; font-weight: 800; color: var(--primary); }
 footer { text-align: center; color: var(--muted); padding: 24px 12px 40px; font-size: 0.9rem; }
+/* --- صورة المنتج: مصغّرة مع بديل أيقونة عند غياب الصورة --- */
+.item-thumb { width: 72px; height: 72px; border-radius: 12px; background: #f0e2d3; display: grid; place-items: center; font-size: 2rem; overflow: hidden; flex: 0 0 72px; }
+.item-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.item-thumb.small { width: 48px; height: 48px; font-size: 1.4rem; flex-basis: 48px; }
+/* --- الإضافات: شارة ونافذة اختيار --- */
+.badge-addons { display: inline-block; background: var(--amber-bg); color: #92400e; padding: 2px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; margin-inline-start: 6px; }
+.addons-line { font-size: 0.9rem; color: var(--muted); margin-top: 4px; }
+.modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+.modal { background: #fff; border-radius: var(--radius); padding: 20px; width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto; box-shadow: var(--shadow); }
+.modal h3 { margin-top: 0; }
+.addon-row { display: flex; align-items: center; gap: 10px; padding: 10px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.addon-row input { width: auto; margin: 0; }
+.addon-row .addon-price { margin-inline-start: auto; font-weight: 700; color: var(--primary); white-space: nowrap; }
+.cart-line { margin-bottom: 10px; }
+.cart-line .addons-line { margin-top: 2px; }
 @media (max-width: 600px) {
   .hero h1 { font-size: 1.5rem; }
   .hero { padding: 32px 12px 40px; }

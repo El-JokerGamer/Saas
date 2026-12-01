@@ -2,8 +2,22 @@
 /**
  * [اسم المنصة] — منصة إدارة المطاعم عبر QR
  * خادم Node.js باستخدام الوحدات المدمجة فقط (لا اعتماديات خارجية).
- * يخدم الملفات الثابتة من public/ ويوفّر API بسيطًا في الذاكرة للطلبات.
+ * يخدم الملفات الثابتة من public/ ويعمل كوكيل لقاعدة البيانات:
+ * كل البيانات (مطاعم، قائمة، إضافات، طلبات) تُقرأ وتُكتب في Supabase
+ * عبر Supabase REST API باستخدام fetch المدمج.
+ *
+ * لا توجد أي بيانات تجريبية أو مخزّنة في الذاكرة: إن لم تكن قاعدة
+ * البيانات مُهيأة، ترجع نقاط /api حالة فارغة واضحة (configured:false)
+ * وتعرض الواجهة رسالة إعداد بدل أي بيانات وهمية.
+ *
+ * الروابط نظيفة بدون ‎.html: /admin و /manager و /menu و /kitchen
+ * و /waiter (وأي طلب ‎.html يُحوَّل 301 للرابط النظيف).
+ * رفع صور المنتجات: POST /api/upload (multipart، ملف image واحد)
+ * يُحفظ في public/uploads/ ويُعرض كملف ثابت.
+ *
  * التشغيل: node server.js   — المنفذ من PORT أو 3000
+ * الإعداد: انسخ .env.example إلى .env واملأ SUPABASE_URL
+ * و SUPABASE_ANON_KEY و SUPABASE_SERVICE_ROLE_KEY.
  */
 const http = require('http');
 const fs = require('fs');
@@ -23,9 +37,10 @@ const { URL } = require('url');
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
-// API في الذاكرة (تجريبي — البيانات الحقيقية في Supabase عند الإنتاج)
-const orders = [];
-let nextOrderId = 1;
+const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+// الخادم يستخدم مفتاح الخدمة عند توفره (يتجاوز RLS)، وإلا المفتاح العام.
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || '';
+const SB_CONFIGURED = Boolean(SUPABASE_URL && SUPABASE_KEY);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -33,6 +48,10 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
 };
@@ -55,8 +74,132 @@ function readBody(req) {
   });
 }
 
+// --- رفع الصور (multipart/form-data) بدون مكتبات ---
+const UPLOAD_DIR = path.join(PUBLIC_DIR, 'uploads');
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5MB
+const ALLOWED_UPLOAD = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif' };
+
+function readRawBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let overflowed = false;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { overflowed = true; return; } // نتجاهل الباقي دون تدمير الاتصال ليصل الرد للعميل
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (overflowed) return reject(new Error('الملف أكبر من الحد المسموح (5MB)'));
+      resolve(Buffer.concat(chunks));
+    });
+    req.on('error', reject);
+  });
+}
+
+function sanitizeFilename(name) {
+  const base = path.basename(String(name || 'image')).replace(/[^A-Za-z0-9._-]/g, '_').slice(-100) || 'image';
+  return base;
+}
+
+// يفك multipart/form-data يدويًا ويعيد أول ملف باسم الحقل المطلوب
+function parseMultipartFile(buffer, boundary, fieldName) {
+  const sep = Buffer.from('--' + boundary);
+  const marks = [];
+  let start = 0;
+  while (true) {
+    const idx = buffer.indexOf(sep, start);
+    if (idx === -1) break;
+    marks.push(idx);
+    start = idx + sep.length;
+    if (buffer[start] === 45 && buffer[start + 1] === 45) break; // -- النهائية
+  }
+  for (let i = 0; i + 1 < marks.length; i++) {
+    let chunk = buffer.subarray(marks[i] + sep.length, marks[i + 1]);
+    if (chunk[0] === 13 && chunk[1] === 10) chunk = chunk.subarray(2); // CRLF بعد الحد
+    if (chunk.length >= 2 && chunk[chunk.length - 2] === 13 && chunk[chunk.length - 1] === 10) chunk = chunk.subarray(0, chunk.length - 2);
+    const headerEnd = chunk.indexOf(Buffer.from('\r\n\r\n'));
+    if (headerEnd === -1) continue;
+    const headers = chunk.subarray(0, headerEnd).toString('utf8');
+    const data = chunk.subarray(headerEnd + 4);
+    const nameMatch = headers.match(/name="([^"]*)"/);
+    if (!nameMatch || nameMatch[1] !== fieldName) continue;
+    const fileMatch = headers.match(/filename="([^"]*)"/);
+    const typeMatch = headers.match(/Content-Type:\s*([^\r\n]+)/i);
+    return {
+      filename: fileMatch ? fileMatch[1] : '',
+      contentType: typeMatch ? typeMatch[1].trim().toLowerCase() : '',
+      data,
+    };
+  }
+  return null;
+}
+
+// --- Supabase REST ---
+// path مثل 'restaurants?select=*&order=created_at.asc'
+// تعيد مصفوفة الصفوف، أو ترمي خطأً برسالة واضحة.
+async function sb(path, options) {
+  if (!SB_CONFIGURED) throw new Error('Supabase غير مُهيأ — املأ SUPABASE_URL والمفاتيح في .env');
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, Object.assign({
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: 'Bearer ' + SUPABASE_KEY,
+      'Content-Type': 'application/json',
+      Prefer: 'return=representation',
+    },
+  }, options || {}));
+  const text = await res.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
+  if (!res.ok) {
+    const msg = (body && (body.message || body.error)) || ('Supabase error ' + res.status);
+    throw new Error(String(msg));
+  }
+  return body;
+}
+const num = (v) => (v === null || v === undefined || v === '' ? 0 : Number(v));
+
+// تحويل صفوف Supabase إلى الشكل الذي تستخدمه الواجهات
+function mapRestaurant(r, tables) {
+  return {
+    id: r.id, name: r.name, description: r.description || '',
+    phone: r.phone || '', address: r.address || '',
+    isActive: r.is_active !== false,
+    tables: (tables || []).filter((t) => t.restaurant_id === r.id).map((t) => t.table_number),
+    createdAt: r.created_at,
+  };
+}
+function mapMenuItem(it, addons) {
+  return {
+    id: it.id, category: it.category_id, name: it.name,
+    desc: it.description || '', price: num(it.price),
+    imageUrl: it.image_url || '',
+    addons: (addons || []).filter((a) => a.menu_item_id === it.id && a.is_active !== false)
+      .map((a) => ({ id: a.id, name: a.name, price: num(a.price) })),
+  };
+}
+function mapOrder(o, items, itemAddons) {
+  return {
+    id: o.id, restaurantId: o.restaurant_id, table: o.table_number,
+    status: o.status, total: num(o.total), note: o.note || '',
+    createdAt: o.created_at, updatedAt: o.updated_at,
+    items: (items || []).filter((i) => i.order_id === o.id).map((i) => ({
+      id: i.id, menuItemId: i.menu_item_id, name: i.name,
+      price: num(i.price), basePrice: num(i.price),
+      qty: i.quantity || 1,
+      addons: (itemAddons || []).filter((a) => a.order_item_id === i.id)
+        .map((a) => ({ id: a.addon_id, name: a.addon_name, price: num(a.price) })),
+    })),
+  };
+}
+
 function serveStatic(req, res, pathname) {
-  let rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  // روابط نظيفة: /admin -> public/admin.html وهكذا
+  const CLEAN = {
+    '/': 'index.html', '/admin': 'admin.html', '/manager': 'manager.html',
+    '/menu': 'menu.html', '/kitchen': 'kitchen.html', '/waiter': 'waiter.html',
+  };
+  let rel = CLEAN[pathname] || (pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, ''));
   rel = decodeURIComponent(rel);
   const filePath = path.join(PUBLIC_DIR, rel);
   // منع الخروج من مجلد public
@@ -77,53 +220,255 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
 
-  // --- API ---
-  if (pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, service: 'saas-restaurant-platform', time: new Date().toISOString() });
-  }
-  if (pathname === '/api/orders') {
-    if (req.method === 'GET') {
-      const restaurant = url.searchParams.get('restaurant');
-      const status = url.searchParams.get('status');
-      let list = orders.slice().reverse();
-      if (restaurant) list = list.filter((o) => o.restaurantId === restaurant);
-      if (status) list = list.filter((o) => o.status === status);
-      return sendJson(res, 200, list);
+  try {
+    // --- حالة الإعداد والصحة ---
+    if (pathname === '/api/config' && req.method === 'GET') {
+      return sendJson(res, 200, { supabaseConfigured: SB_CONFIGURED });
     }
-    if (req.method === 'POST') {
-      try {
-        const body = await readBody(req);
-        const order = {
-          id: nextOrderId++,
-          restaurantId: body.restaurantId || 'r1',
-          table: Number(body.table) || 1,
-          items: Array.isArray(body.items) ? body.items : [],
-          total: Number(body.total) || 0,
-          note: body.note || '',
-          status: 'new', // new -> ready -> served
-          createdAt: new Date().toISOString(),
-        };
-        orders.push(order);
-        return sendJson(res, 201, order);
-      } catch (e) {
-        return sendJson(res, 400, { error: 'Invalid JSON' });
+    if (pathname === '/api/health') {
+      return sendJson(res, 200, { ok: true, service: 'saas-restaurant-platform', supabaseConfigured: SB_CONFIGURED, time: new Date().toISOString() });
+    }
+
+    // --- المطاعم ---
+    if (pathname === '/api/restaurants') {
+      if (req.method === 'GET') {
+        if (!SB_CONFIGURED) return sendJson(res, 200, { configured: false, restaurants: [] });
+        const rows = await sb('restaurants?select=*&order=created_at.asc');
+        const tables = await sb('tables?select=restaurant_id,table_number&order=table_number.asc');
+        return sendJson(res, 200, { configured: true, restaurants: rows.map((r) => mapRestaurant(r, tables)) });
       }
+      if (req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body.name) return sendJson(res, 400, { error: 'اسم المطعم مطلوب' });
+        const rows = await sb('restaurants', {
+          method: 'POST',
+          body: JSON.stringify({ name: body.name, description: body.description || null, phone: body.phone || null, address: body.address || null }),
+        });
+        return sendJson(res, 201, mapRestaurant(rows[0], []));
+      }
+      return sendJson(res, 405, { error: 'Method not allowed' });
     }
-    return sendJson(res, 405, { error: 'Method not allowed' });
-  }
-  const orderMatch = pathname.match(/^\/api\/orders\/(\d+)$/);
-  if (orderMatch && req.method === 'PATCH') {
-    const id = Number(orderMatch[1]);
-    const order = orders.find((o) => o.id === id);
-    if (!order) return sendJson(res, 404, { error: 'Order not found' });
-    try {
+    const restMatch = pathname.match(/^\/api\/restaurants\/([^/]+)$/);
+    if (restMatch && req.method === 'PATCH') {
+      const body = await readBody(req);
+      const patch = {};
+      if (body.is_active !== undefined) patch.is_active = body.is_active;
+      if (body.name !== undefined) patch.name = body.name;
+      if (body.description !== undefined) patch.description = body.description;
+      const rows = await sb(`restaurants?id=eq.${encodeURIComponent(restMatch[1])}`, { method: 'PATCH', body: JSON.stringify(patch) });
+      if (!rows.length) return sendJson(res, 404, { error: 'Restaurant not found' });
+      return sendJson(res, 200, mapRestaurant(rows[0], []));
+    }
+
+    // --- الطاولات ---
+    if (pathname === '/api/tables') {
+      if (req.method === 'GET') {
+        const restaurant = url.searchParams.get('restaurant');
+        if (!SB_CONFIGURED) return sendJson(res, 200, { configured: false, tables: [] });
+        const q = restaurant ? `tables?select=*&restaurant_id=eq.${encodeURIComponent(restaurant)}&order=table_number.asc` : 'tables?select=*&order=table_number.asc';
+        const rows = await sb(q);
+        return sendJson(res, 200, { configured: true, tables: rows.map((t) => ({ id: t.id, restaurantId: t.restaurant_id, tableNumber: t.table_number, isActive: t.is_active !== false })) });
+      }
+      if (req.method === 'POST') {
+        const body = await readBody(req);
+        const rows = await sb('tables', {
+          method: 'POST',
+          body: JSON.stringify({ restaurant_id: body.restaurantId, table_number: Number(body.tableNumber) || 1 }),
+        });
+        return sendJson(res, 201, rows[0]);
+      }
+      return sendJson(res, 405, { error: 'Method not allowed' });
+    }
+
+    // --- القائمة (تصنيفات + أصناف + إضافات من menu_item_addons) ---
+    if (pathname === '/api/menu' && req.method === 'GET') {
+      const restaurant = url.searchParams.get('restaurant');
+      if (!SB_CONFIGURED || !restaurant) {
+        return sendJson(res, 200, { configured: SB_CONFIGURED, categories: [], items: [] });
+      }
+      const [cats, items, addons] = await Promise.all([
+        sb(`menu_categories?select=*&restaurant_id=eq.${encodeURIComponent(restaurant)}&order=sort_order.asc,created_at.asc`),
+        sb(`menu_items?select=*&restaurant_id=eq.${encodeURIComponent(restaurant)}&order=created_at.asc`),
+        sb(`menu_item_addons?select=*&restaurant_id=eq.${encodeURIComponent(restaurant)}&order=created_at.asc`),
+      ]);
+      return sendJson(res, 200, {
+        configured: true,
+        categories: cats.map((c) => ({ id: c.id, name: c.name })),
+        items: items.map((it) => mapMenuItem(it, addons)),
+      });
+    }
+    if (pathname === '/api/menu/categories' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.name) return sendJson(res, 400, { error: 'اسم التصنيف مطلوب' });
+      const rows = await sb('menu_categories', {
+        method: 'POST',
+        body: JSON.stringify({ restaurant_id: body.restaurantId, name: body.name }),
+      });
+      return sendJson(res, 201, { id: rows[0].id, name: rows[0].name });
+    }
+    if (pathname === '/api/menu/items' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.name) return sendJson(res, 400, { error: 'اسم الصنف مطلوب' });
+      const rows = await sb('menu_items', {
+        method: 'POST',
+        body: JSON.stringify({
+          restaurant_id: body.restaurantId, category_id: body.categoryId || null,
+          name: body.name, description: body.description || null, price: Number(body.price) || 0,
+          image_url: (body.imageUrl || body.image_url || '').trim() || null,
+        }),
+      });
+      const item = mapMenuItem(rows[0], []);
+      // إضافات الصنف الجديد (إن وُجدت) تُحفظ في menu_item_addons
+      if (Array.isArray(body.addons) && body.addons.length) {
+        const inserted = await sb('menu_item_addons', {
+          method: 'POST',
+          body: JSON.stringify(body.addons.map((a) => ({
+            menu_item_id: item.id, restaurant_id: body.restaurantId, name: a.name, price: Number(a.price) || 0,
+          }))),
+        });
+        item.addons = inserted.map((a) => ({ id: a.id, name: a.name, price: num(a.price) }));
+      }
+      return sendJson(res, 201, item);
+    }
+    const delItemMatch = pathname.match(/^\/api\/menu\/items\/([^/]+)$/);
+    if (delItemMatch && req.method === 'DELETE') {
+      await sb(`menu_items?id=eq.${encodeURIComponent(delItemMatch[1])}`, { method: 'DELETE' });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (pathname === '/api/menu/addons' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.name) return sendJson(res, 400, { error: 'اسم الإضافة مطلوب' });
+      const rows = await sb('menu_item_addons', {
+        method: 'POST',
+        body: JSON.stringify({
+          menu_item_id: body.menuItemId, restaurant_id: body.restaurantId,
+          name: body.name, price: Number(body.price) || 0,
+        }),
+      });
+      return sendJson(res, 201, { id: rows[0].id, name: rows[0].name, price: num(rows[0].price) });
+    }
+    const delAddonMatch = pathname.match(/^\/api\/menu\/addons\/([^/]+)$/);
+    if (delAddonMatch && req.method === 'DELETE') {
+      await sb(`menu_item_addons?id=eq.${encodeURIComponent(delAddonMatch[1])}`, { method: 'DELETE' });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // --- الطلبات ---
+    if (pathname === '/api/orders') {
+      if (req.method === 'GET') {
+        const restaurant = url.searchParams.get('restaurant');
+        const status = url.searchParams.get('status');
+        if (!SB_CONFIGURED) return sendJson(res, 200, []);
+        let q = 'orders?select=*&order=created_at.desc&limit=200';
+        if (restaurant) q += `&restaurant_id=eq.${encodeURIComponent(restaurant)}`;
+        if (status) q += `&status=eq.${encodeURIComponent(status)}`;
+        const rows = await sb(q);
+        if (!rows.length) return sendJson(res, 200, []);
+        const ids = rows.map((o) => o.id).join(',');
+        const items = await sb(`order_items?select=*&order_id=in.(${ids})`);
+        const itemIds = items.map((i) => i.id).join(',');
+        const itemAddons = itemIds ? await sb(`order_item_addons?select=*&order_item_id=in.(${itemIds})`) : [];
+        return sendJson(res, 200, rows.map((o) => mapOrder(o, items, itemAddons)));
+      }
+      if (req.method === 'POST') {
+        const body = await readBody(req);
+        const items = Array.isArray(body.items) ? body.items : [];
+        if (!items.length) return sendJson(res, 400, { error: 'الطلب فارغ — أضف صنفًا واحدًا على الأقل' });
+        // الإجمالي يُحسب في الخادم: (السعر الأساسي + الإضافات) × الكمية لكل صنف
+        const total = items.reduce((s, it) => {
+          const addonsSum = (it.addons || []).reduce((a, x) => a + (Number(x.price) || 0), 0);
+          return s + ((Number(it.basePrice) || Number(it.price) || 0) + addonsSum) * (Number(it.qty) || 1);
+        }, 0);
+        const orderRows = await sb('orders', {
+          method: 'POST',
+          body: JSON.stringify({
+            restaurant_id: body.restaurantId, table_number: Number(body.table) || 1,
+            status: 'new', total, note: body.note || '',
+          }),
+        });
+        const order = orderRows[0];
+        const itemRows = await sb('order_items', {
+          method: 'POST',
+          body: JSON.stringify(items.map((it) => {
+            const addonsSum = (it.addons || []).reduce((a, x) => a + (Number(x.price) || 0), 0);
+            return {
+              order_id: order.id, restaurant_id: body.restaurantId,
+              menu_item_id: it.menuItemId || null, name: it.name,
+              price: (Number(it.basePrice) || Number(it.price) || 0) + addonsSum,
+              quantity: Number(it.qty) || 1,
+            };
+          })),
+        });
+        // إضافات كل صنف تُحفظ في order_item_addons (نسخة بالاسم والسعر وقت الطلب)
+        const addonRows = [];
+        for (let k = 0; k < items.length; k++) {
+          for (const a of (items[k].addons || [])) {
+            addonRows.push({
+              order_item_id: itemRows[k].id, addon_id: a.id || null,
+              addon_name: a.name, price: Number(a.price) || 0,
+            });
+          }
+        }
+        if (addonRows.length) await sb('order_item_addons', { method: 'POST', body: JSON.stringify(addonRows) });
+        const fresh = await sb(`orders?select=*&id=eq.${order.id}`);
+        const freshItems = await sb(`order_items?select=*&order_id=eq.${order.id}`);
+        const freshAddons = freshItems.length
+          ? await sb(`order_item_addons?select=*&order_item_id=in.(${freshItems.map((i) => i.id).join(',')})`)
+          : [];
+        return sendJson(res, 201, mapOrder(fresh[0], freshItems, freshAddons));
+      }
+      return sendJson(res, 405, { error: 'Method not allowed' });
+    }
+    const orderMatch = pathname.match(/^\/api\/orders\/([^/]+)$/);
+    if (orderMatch && req.method === 'PATCH') {
       const body = await readBody(req);
       const allowed = ['new', 'ready', 'served'];
-      if (body.status && allowed.includes(body.status)) order.status = body.status;
-      order.updatedAt = new Date().toISOString();
-      return sendJson(res, 200, order);
-    } catch (e) {
-      return sendJson(res, 400, { error: 'Invalid JSON' });
+      if (!body.status || !allowed.includes(body.status)) return sendJson(res, 400, { error: 'Invalid status' });
+      const rows = await sb(`orders?id=eq.${encodeURIComponent(orderMatch[1])}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: body.status, updated_at: new Date().toISOString() }),
+      });
+      if (!rows.length) return sendJson(res, 404, { error: 'Order not found' });
+      return sendJson(res, 200, { id: rows[0].id, status: rows[0].status });
+    }
+
+    // --- رفع صورة منتج: POST /api/upload (ملف واحد باسم الحقل image) ---
+    // يُقبل فقط jpg/jpeg/png/webp/gif وبحد أقصى 5MB، ويُحفظ باسم فريد
+    // في public/uploads/، ويُرجع رابطها. الصور المرفوعة بيانات تشغيلية
+    // وقت التشغيل فقط، وليست ملفات ريبو (راجع .gitignore).
+    if (pathname === '/api/upload' && req.method === 'POST') {
+      const ct = req.headers['content-type'] || '';
+      const m = ct.match(/multipart\/form-data;\s*boundary=(?:"([^"]+)"|([^;]+))/i);
+      if (!m) return sendJson(res, 400, { error: 'يُقبل فقط multipart/form-data' });
+      // رفض سريع للملفات الكبيرة قبل قراءة الجسم (curl يرسل Content-Length)
+      const declared = Number(req.headers['content-length'] || 0);
+      if (declared > MAX_UPLOAD_BYTES + 1024 * 1024) return sendJson(res, 413, { error: 'الملف أكبر من الحد المسموح (5MB)' });
+      const boundary = (m[1] || m[2]).trim();
+      let raw;
+      try { raw = await readRawBody(req, MAX_UPLOAD_BYTES + 1024 * 1024); }
+      catch (e) { return sendJson(res, 413, { error: e.message }); }
+      const file = parseMultipartFile(raw, boundary, 'image');
+      if (!file || !file.filename) return sendJson(res, 400, { error: 'اختر ملف صورة (حقل image)' });
+      if (file.data.length > MAX_UPLOAD_BYTES) return sendJson(res, 413, { error: 'الملف أكبر من الحد المسموح (5MB)' });
+      const ext = path.extname(sanitizeFilename(file.filename)).toLowerCase();
+      if (!ALLOWED_UPLOAD[ext] || !file.contentType.startsWith('image/')) {
+        return sendJson(res, 400, { error: 'نوع الصورة غير مسموح — المسموح: jpg و jpeg و png و webp و gif' });
+      }
+      const unique = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10) + ext;
+      fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+      fs.writeFileSync(path.join(UPLOAD_DIR, unique), file.data);
+      return sendJson(res, 201, { ok: true, url: '/uploads/' + unique, filename: unique, size: file.data.length, contentType: ALLOWED_UPLOAD[ext] });
+    }
+  } catch (e) {
+    return sendJson(res, 502, { error: e.message || 'Supabase error' });
+  }
+
+  // --- روابط نظيفة: /admin.html -> 301 إلى /admin (مع الحفاظ على query string) ---
+  if ((req.method === 'GET' || req.method === 'HEAD') && pathname.endsWith('.html')) {
+    const clean = pathname === '/index.html' ? '/' : pathname.slice(0, -5);
+    if (['/', '/admin', '/manager', '/menu', '/kitchen', '/waiter'].includes(clean)) {
+      res.writeHead(301, { Location: clean + url.search });
+      return res.end();
     }
   }
 
@@ -134,5 +479,5 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log('[اسم المنصة] يعمل على http://localhost:' + PORT);
-  console.log('Supabase: ' + (process.env.SUPABASE_URL ? 'مُهيأ' : 'غير مُهيأ — راجع .env.example'));
+  console.log('Supabase: ' + (SB_CONFIGURED ? 'مُهيأ' : 'غير مُهيأ — راجع .env.example و README.md'));
 });

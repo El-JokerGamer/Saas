@@ -9,12 +9,12 @@
 <body>
 <header class="top">
   <div class="container">
-    <a class="logo" href="index.html">[اسم المنصة]<small>منصة إدارة المطاعم عبر QR</small></a>
+    <a class="logo" href="/">[اسم المنصة]<small>منصة إدارة المطاعم عبر QR</small></a>
     <nav>
       <a href="#how">كيف يعمل</a>
       <a href="#features">المميزات</a>
       <a href="#roles">الأدوار</a>
-      <a href="#demo">جرّب الآن</a>
+      <a href="#interfaces">جرّب الآن</a>
     </nav>
   </div>
 </header>
@@ -22,8 +22,8 @@
 <div class="hero">
   <h1>اطلب من طاولتك بمسحة واحدة</h1>
   <p>منصة سحابية متعددة المطاعم: العميل يمسح رمز QR الخاص بطاولته، يتصفح القائمة من هاتفه، ويرسل طلبه — دون تطبيق أو انتظار النادل.</p>
-  <a class="btn" href="menu.html?restaurant=r1&amp;table=5" style="background:#fff;color:#9a3412">جرّب قائمة عميل — طاولة 5</a>
-  <a class="btn secondary" href="#demo" style="background:transparent;color:#fff;border-color:#fff">شاهد واجهات النظام</a>
+  <a class="btn" href="/menu" style="background:#fff;color:#9a3412">افتح القائمة</a>
+  <a class="btn secondary" href="#interfaces" style="background:transparent;color:#fff;border-color:#fff">شاهد واجهات النظام</a>
 </div>
 
 <main class="container">
@@ -72,19 +72,19 @@
     </table>
   </section>
 
-  <section id="demo">
-    <h2>جرّب المنصة الآن — نسخة تجريبية</h2>
-    <p class="muted">بيانات تجريبية محلية في متصفحك. جرّب إرسال طلب من القائمة، ثم شاهده في المطبخ والنادل.</p>
+  <section id="interfaces">
+    <h2>واجهات النظام</h2>
+    <p class="muted">كل البيانات تأتي من قاعدة البيانات — أضف مطعمًا وقائمة من لوحة المدير أولًا، ثم جرّب إرسال طلب من القائمة وشاهده في المطبخ والنادل.</p>
     <div class="grid">
-      <div class="card"><h3>👤 العميل</h3><p class="muted">قائمة الطاولة 5 — مطعم المشويات الشرقي</p><a class="btn" href="menu.html?restaurant=r1&amp;table=5">فتح القائمة</a></div>
-      <div class="card"><h3>👨‍🍳 المطبخ</h3><p class="muted">الطلبات الجديدة بترتيب الوصول</p><a class="btn" href="kitchen.html">فتح المطبخ</a></div>
-      <div class="card"><h3>🧑‍💼 النادل</h3><p class="muted">الطلبات الجاهزة حسب الطاولة</p><a class="btn" href="waiter.html">فتح صفحة النادل</a></div>
-      <div class="card"><h3>📋 مدير المطعم</h3><p class="muted">القائمة، الطاولات، رموز QR، الإحصائيات</p><a class="btn" href="manager.html">فتح لوحة المدير</a></div>
-      <div class="card"><h3>🛡️ المشرف العام</h3><p class="muted">كل المطاعم والتفعيل وإحصائيات المنصة</p><a class="btn" href="admin.html">فتح لوحة المشرف</a></div>
+      <div class="card"><h3>👤 العميل</h3><p class="muted">قائمة الطاولة عبر رمز QR</p><a class="btn" href="/menu">فتح القائمة</a></div>
+      <div class="card"><h3>👨‍🍳 المطبخ</h3><p class="muted">الطلبات الجديدة بترتيب الوصول</p><a class="btn" href="/kitchen">فتح المطبخ</a></div>
+      <div class="card"><h3>🧑‍💼 النادل</h3><p class="muted">الطلبات الجاهزة حسب الطاولة</p><a class="btn" href="/waiter">فتح صفحة النادل</a></div>
+      <div class="card"><h3>📋 مدير المطعم</h3><p class="muted">القائمة، الطاولات، رموز QR، الإحصائيات</p><a class="btn" href="/manager">فتح لوحة المدير</a></div>
+      <div class="card"><h3>🛡️ المشرف العام</h3><p class="muted">كل المطاعم والتفعيل وإحصائيات المنصة</p><a class="btn" href="/admin">فتح لوحة المشرف</a></div>
     </div>
   </section>
 </main>
 
-<footer>[اسم المنصة] — منصة إدارة المطاعم عبر QR · نسخة تجريبية · البيانات محلية في متصفحك</footer>
+<footer>[اسم المنصة] — منصة إدارة المطاعم عبر QR · البيانات من قاعدة البيانات (Supabase)</footer>
 </body>
 </html>
