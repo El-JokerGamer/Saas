@@ -1,0 +1,9 @@
+# نموذج أسرار التجربة المحلية على Cloudflare Workers (wrangler dev)
+# انسخ هذا الملف إلى .dev.vars واملأ القيم — لا تنشر .dev.vars أبدًا
+# (موجود في .gitignore). في الإنتاج تُضبط الأسرار بـ wrangler secret put.
+# قاعدة البيانات في التجربة المحلية هي D1 محلية (محاكاة wrangler) —
+# طبّق عليها الـ schema أولًا:
+#   npx wrangler d1 execute restaurant-saas-db --local --file=db/schema.sql
+ADMIN_USERNAME=
+ADMIN_PASSWORD=
+SESSION_SECRET=

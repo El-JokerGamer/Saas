@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>تسجيل الدخول — [اسم المنصة]</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="container">
+    <a class="logo" href="/">[اسم المنصة]<small>منصة إدارة المطاعم عبر QR</small></a>
+    <nav><a href="/">الرئيسية</a><a href="/menu">القائمة</a></nav>
+  </div>
+</header>
+<main class="container">
+  <h1>🔐 تسجيل الدخول</h1>
+  <p class="muted">للمشرف العام ومدير المطعم والمطبخ والنادل. العميل لا يحتاج تسجيل دخول — يطلب من قائمة الطاولة مباشرة.</p>
+  <div class="card" style="max-width:440px">
+    <label>اسم الدخول</label>
+    <input id="username" autocomplete="username" dir="ltr" placeholder="username">
+    <label>كلمة المرور</label>
+    <input id="password" type="password" autocomplete="current-password" dir="ltr" placeholder="••••••••">
+    <p id="loginError" style="display:none;color:#b91c1c"></p>
+    <button class="btn" id="loginBtn" onclick="doLogin()">دخول</button>
+  </div>
+  <p class="muted" style="max-width:440px">المشرف العام يدخل بالحساب المُهيأ في متغيرات بيئة الخادم، ومدير المطعم ينشئ حسابات المطبخ والنادل من لوحته.</p>
+</main>
+<footer>الجلسة تُحفظ في كوكي آمنة (httpOnly) لمدة 12 ساعة</footer>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  // وجهة بعد الدخول: ?next= إن كانت مسارًا محليًا آمنًا، وإلا صفحة الدور
+  function safeNext() {
+    const next = QR.param('next') || '';
+    return /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@%/?#]*$/.test(next) && !next.startsWith('//') ? next : '';
+  }
+  window.doLogin = async () => {
+    const username = document.getElementById('username').value.trim();
+    const password = document.getElementById('password').value;
+    const err = document.getElementById('loginError');
+    const btn = document.getElementById('loginBtn');
+    err.style.display = 'none';
+    if (!username || !password) {
+      err.textContent = 'أدخل اسم الدخول وكلمة المرور.';
+      err.style.display = 'block';
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'جارٍ الدخول…';
+    try {
+      const data = await QR.login(username, password);
+      location.href = safeNext() || data.redirect || '/';
+    } catch (e) {
+      err.textContent = e.message;
+      err.style.display = 'block';
+      btn.disabled = false;
+      btn.textContent = 'دخول';
+    }
+  };
+  document.getElementById('password').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') window.doLogin();
+  });
+  document.getElementById('username').focus();
+})();
+</script>
+</body>
+</html>

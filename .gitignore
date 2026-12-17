@@ -1,6 +1,12 @@
 node_modules/
 .env
+.dev.vars
+.wrangler/
 .DS_Store
-# الصور المرفوعة من مدير الفرع بيانات تشغيلية وقت التشغيل فقط، وليست ملفات ريبو
+# قاعدة SQLite المحلية والصور المرفوعة بيانات تشغيلية، ليست ملفات ريبو
+data.db
+data.db-journal
+data.db-wal
+data.db-shm
 public/uploads/*
 !public/uploads/.gitkeep

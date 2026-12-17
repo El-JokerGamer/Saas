@@ -1,27 +1,80 @@
 // [اسم المنصة] — منطق مشترك
-// مصدر البيانات الوحيد هو قاعدة البيانات (Supabase) عبر خادم Node.js
+// مصدر البيانات الوحيد هو قاعدة البيانات (Cloudflare D1 / SQLite محلي) عبر الخادم
 // ونقاط /api/*. لا توجد بيانات تجريبية، ولا تُحفظ أي بيانات في المتصفح.
 (function () {
   'use strict';
+
+  const PROTECTED_PATHS = ['/admin', '/manager', '/kitchen', '/waiter'];
 
   async function api(path, options) {
     const res = await fetch(path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, options || {}));
     let body = null;
     try { body = await res.json(); } catch (e) { body = null; }
     if (!res.ok) {
+      // انتهت الجلسة أثناء العمل في صفحة محمية: ارجع لصفحة الدخول
+      if (res.status === 401 && PROTECTED_PATHS.includes(location.pathname)) {
+        location.href = '/login?next=' + encodeURIComponent(location.pathname);
+      }
       const msg = (body && (body.error || body.message)) || ('خطأ في الخادم: ' + res.status);
       throw new Error(msg);
     }
     return body;
   }
 
+  // --- تسجيل الدخول والجلسة ---
+  async function login(username, password) {
+    return api('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+  }
+  async function logout() {
+    try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch (e) { /* الخروج يتم محليًا على أي حال */ }
+    location.href = '/login';
+  }
+  let meCache = null;
+  async function me() {
+    if (meCache) return meCache;
+    try { meCache = await api('/api/auth/me'); } catch (e) { meCache = null; }
+    return meCache;
+  }
+  // شارة المستخدم الحالي + زر الخروج في ترويسة الصفحات المحمية
+  async function mountUserChip(elementId) {
+    const el = document.getElementById(elementId || 'userChip');
+    if (!el) return null;
+    const user = await me();
+    if (!user) return null;
+    el.innerHTML = '<span class="muted">' + esc(user.name) + ' · ' + esc(user.roleLabel) + '</span> '
+      + '<button type="button" class="btn ghost small" id="logoutBtn">تسجيل الخروج</button>';
+    document.getElementById('logoutBtn').addEventListener('click', logout);
+    return user;
+  }
+  async function changePassword(currentPassword, newPassword) {
+    return api('/api/auth/change-password', {
+      method: 'POST', body: JSON.stringify({ currentPassword, newPassword }),
+    });
+  }
+
+  // --- حسابات الطاقم ---
+  async function getStaff(restaurantId) {
+    const q = restaurantId ? '?restaurant=' + encodeURIComponent(restaurantId) : '';
+    const data = await api('/api/staff' + q);
+    return data.staff || [];
+  }
+  async function createStaff(data) {
+    return api('/api/staff', { method: 'POST', body: JSON.stringify(data) });
+  }
+  async function updateStaff(id, patch) {
+    return api('/api/staff/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(patch) });
+  }
+  async function deleteStaff(id) {
+    return api('/api/staff/' + encodeURIComponent(id), { method: 'DELETE' });
+  }
+
   let configCache = null;
   async function getConfig() {
     if (configCache) return configCache;
-    try { configCache = await api('/api/config'); } catch (e) { configCache = { supabaseConfigured: false }; }
+    try { configCache = await api('/api/config'); } catch (e) { configCache = { dbConfigured: false }; }
     return configCache;
   }
-  async function isConfigured() { return (await getConfig()).supabaseConfigured; }
+  async function isConfigured() { return (await getConfig()).dbConfigured; }
 
   // --- قراءة من قاعدة البيانات ---
   async function getRestaurants() {
@@ -51,6 +104,14 @@
       if (String(q)) path += '?' + q.toString();
       const data = await api(path);
       return Array.isArray(data) ? data : (data.orders || []);
+    } catch (e) { return []; }
+  }
+  // تتبع العميل لطلبات طاولته فقط (نقطة عامة محدودة بالمطعم + الطاولة)
+  async function getOrdersTrack(restaurantId, table) {
+    try {
+      const q = new URLSearchParams({ restaurant: restaurantId || '', table: String(table || '') });
+      const data = await api('/api/orders/track?' + q.toString());
+      return Array.isArray(data) ? data : [];
     } catch (e) { return []; }
   }
 
@@ -130,11 +191,13 @@
   function onOrdersChange(fn) { setInterval(fn, 3000); }
 
   // رسالة الحالة الفارغة الموحدة عند عدم تهيئة قاعدة البيانات
-  const SETUP_MSG = 'قاعدة البيانات غير مُهيأة بعد. نفّذ supabase/schema.sql في Supabase، واملأ ملف .env (SUPABASE_URL والمفاتيح)، ثم أضف مطعمًا وقائمة من لوحة المدير — راجع README.md.';
+  const SETUP_MSG = 'قاعدة البيانات غير مُهيأة بعد. محليًا تُنشأ تلقائيًا عند تشغيل node server.js، وعلى Cloudflare أنشئ قاعدة D1 وطبّق db/schema.sql عليها واربطها باسم DB — راجع README.md. ثم سجّل دخولك كمشرف عام وأضف أول مطعم وحساب مديره.';
 
   window.QR = {
     api, getConfig, isConfigured,
-    getRestaurants, getMenu, getTables, getOrders,
+    login, logout, me, mountUserChip, changePassword,
+    getStaff, createStaff, updateStaff, deleteStaff,
+    getRestaurants, getMenu, getTables, getOrders, getOrdersTrack,
     createOrder, setOrderStatus,
     addRestaurant, setRestaurantActive, addCategory,
     addMenuItem, deleteMenuItem, addMenuItemAddon, deleteMenuItemAddon, addTable,

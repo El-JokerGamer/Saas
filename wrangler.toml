@@ -1,0 +1,46 @@
+# [اسم المنصة] — إعداد Cloudflare Workers
+# الاسم مؤقت ومحايد (المنصة بلا اسم تجاري حتى يختاره صاحب المشروع) —
+# غيّره إن أردت قبل أول نشر، فهو يحدد رابط workers.dev الفرعي.
+name = "restaurant-saas"
+main = "src/worker.mjs"
+# 2025-09-01 فأحدث مطلوب لدعم node:http server (httpServerHandler)
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]
+
+# ملفات public/ الثابتة. run_worker_first = true حتى يفحص الخادم
+# تسجيل الدخول قبل تقديم الصفحات المحمية (/admin و /manager ...)،
+# ثم يفوّض تقديم الملف نفسه إلى ربط ASSETS.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+# قاعدة بيانات المنصة: Cloudflare D1 (SQLite) — كل البيانات وحسابات الطاقم.
+# قبل أول نشر:
+#   1) npx wrangler d1 create restaurant-saas-db
+#   2) ضع database_id الذي يطبعه الأمر مكان القيمة أدناه
+#   3) npx wrangler d1 execute restaurant-saas-db --remote --file=db/schema.sql
+[[d1_databases]]
+binding = "DB"
+database_name = "restaurant-saas-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# صور المنتجات المرفوعة تُحفظ في R2 (لا قرص ثابت في Workers)
+# وتُعرض من /uploads/<اسم فريد> عبر الخادم نفسه.
+# أنشئ الحاوية قبل أول نشر:  npx wrangler r2 bucket create restaurant-saas-uploads
+[[r2_buckets]]
+binding = "UPLOADS"
+bucket_name = "restaurant-saas-uploads"
+
+[vars]
+# كوكي الجلسة Secure دائمًا على Cloudflare (HTTPS)
+COOKIE_SECURE = "1"
+
+# الأسرار لا تُكتب هنا أبدًا — اضبطها بـ wrangler secret put أو من اللوحة:
+#   ADMIN_USERNAME, ADMIN_PASSWORD, SESSION_SECRET
+# للتجربة المحلية بـ wrangler dev: انسخ .dev.vars.example إلى .dev.vars واملأه،
+# وطبّق الـ schema على D1 المحلية:
+#   npx wrangler d1 execute restaurant-saas-db --local --file=db/schema.sql
+
+[observability]
+enabled = true

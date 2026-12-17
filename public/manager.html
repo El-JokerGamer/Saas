@@ -10,25 +10,16 @@
 <header class="top">
   <div class="container">
     <a class="logo" href="/">[اسم المنصة]<small>منصة إدارة المطاعم عبر QR</small></a>
-    <nav><a href="/">الرئيسية</a><a href="/kitchen">المطبخ</a><a href="/waiter">النادل</a></nav>
+    <nav><a href="/">الرئيسية</a><a href="/kitchen">المطبخ</a><a href="/waiter">النادل</a> <span id="userChip"></span></nav>
   </div>
 </header>
 <main class="container">
   <h1>📋 مدير المطعم</h1>
   <div id="setupBanner"></div>
 
-  <section>
-    <h2>إضافة مطعم جديد</h2>
-    <div class="card">
-      <label>اسم المطعم</label><input id="restName" placeholder="مثال: اسم مطعمك">
-      <label>وصف مختصر</label><input id="restDesc" placeholder="وصف مختصر">
-      <label>الهاتف</label><input id="restPhone" placeholder="01xxxxxxxxx">
-      <button class="btn" onclick="addRestaurant()">إضافة المطعم</button>
-    </div>
-  </section>
-
   <label>المطعم</label>
   <select id="restSelect"></select>
+  <p class="muted" id="managerNote" style="display:none">أنت مدير هذا المطعم — تدير قائمته وطاولاته وحسابات المطبخ والنادل الخاصة به فقط. إضافة مطعم جديد أو حساب مدير من صلاحيات المشرف العام.</p>
 
   <section>
     <h2>إحصائيات اليوم</h2>
@@ -57,7 +48,7 @@
         <input id="itemImageFile" type="file" accept="image/*,.jpg,.jpeg,.png,.webp,.gif" style="flex:2;min-width:160px;margin:0">
         <button type="button" class="btn small" onclick="uploadImage()">رفع الصورة</button>
       </div>
-      <p class="muted" id="uploadStatus">تُرفع الصورة إلى الخادم (jpg/png/webp/gif — حد أقصى 5MB) ويُملأ حقل الرابط تلقائيًا برابطها، أو الصق رابط صورة خارجي (مثل Supabase Storage) في حقل الرابط أعلاه.</p>
+      <p class="muted" id="uploadStatus">تُرفع الصورة إلى الخادم (jpg/png/webp/gif — حد أقصى 5MB) ويُملأ حقل الرابط تلقائيًا برابطها، أو الصق رابط صورة خارجي في حقل الرابط أعلاه.</p>
       <label>إضافات الصنف الجديد (اختياري)</label>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <input id="newAddonName" placeholder="اسم الإضافة — مثال: جبنة إضافية" style="flex:2;min-width:140px">
@@ -87,13 +78,40 @@
     <h2>الطلبات</h2>
     <div id="orders"></div>
   </section>
+
+  <section>
+    <h2>حسابات المطبخ والنادل</h2>
+    <div class="card">
+      <label>الدور</label>
+      <select id="staffRole">
+        <option value="kitchen">مطبخ</option>
+        <option value="waiter">نادل</option>
+      </select>
+      <label>الاسم</label><input id="staffName" placeholder="مثال: اسم الموظف">
+      <label>اسم الدخول (إنجليزي صغير/أرقام)</label><input id="staffUsername" dir="ltr" placeholder="username">
+      <label>كلمة المرور (8 أحرف على الأقل)</label><input id="staffPassword" type="password" dir="ltr" placeholder="••••••••">
+      <button class="btn" onclick="createStaff()">إنشاء الحساب</button>
+      <p class="muted">يدخل الموظف من صفحة <a href="/login">تسجيل الدخول</a> باسم الدخول وكلمة المرور، ويصل لصفحة دوره في مطعمك فقط.</p>
+    </div>
+    <div id="staffList" style="margin-top:12px"></div>
+  </section>
+
+  <section id="changePasswordSection">
+    <h2>تغيير كلمة مروري</h2>
+    <div class="card">
+      <label>كلمة المرور الحالية</label><input id="currentPassword" type="password" dir="ltr" placeholder="••••••••">
+      <label>كلمة المرور الجديدة (8 أحرف على الأقل)</label><input id="newPassword" type="password" dir="ltr" placeholder="••••••••">
+      <button class="btn ghost" onclick="changeMyPassword()">تغيير كلمة المرور</button>
+    </div>
+  </section>
 </main>
-<footer>كل البيانات تُحفظ في قاعدة البيانات (Supabase) — لا بيانات محلية في المتصفح</footer>
+<footer>كل البيانات تُحفظ في قاعدة البيانات (Cloudflare D1) — لا بيانات محلية في المتصفح</footer>
 <script src="data.js"></script>
 <script src="app.js"></script>
 <script>
 (function () {
   let restaurantId = QR.param('restaurant') || '';
+  let lastStaffRestaurantId = '';
   let restaurants = [];
   let menu = { categories: [], items: [] };
   let pendingAddons = [];
@@ -143,7 +161,18 @@
     }
   };
 
+  let currentUser = null;
+
   async function init() {
+    currentUser = await QR.mountUserChip();
+    if (currentUser && currentUser.role === 'manager') {
+      // المدير مرتبط بمطعمه من الجلسة — لا اختيار لمطعم آخر
+      restaurantId = currentUser.restaurantId;
+      document.getElementById('managerNote').style.display = 'block';
+    }
+    if (currentUser && currentUser.role === 'super_admin') {
+      document.getElementById('changePasswordSection').style.display = 'none';
+    }
     if (!(await QR.isConfigured())) {
       document.getElementById('setupBanner').innerHTML =
         '<div class="card" style="border-color:#f59e0b;background:#fffbeb"><strong>قاعدة البيانات غير مُهيأة بعد.</strong><br><span class="muted">' + QR.SETUP_MSG + '</span></div>';
@@ -160,12 +189,13 @@
     sel.innerHTML = restaurants.length
       ? restaurants.map((r) => `<option value="${r.id}" ${r.id === restaurantId ? 'selected' : ''}>${QR.esc(r.name)}</option>`).join('')
       : '<option value="">لا توجد مطاعم بعد</option>';
+    if (currentUser && currentUser.role === 'manager') sel.disabled = true;
     sel.onchange = () => { restaurantId = sel.value; render(); };
   }
 
   async function render() {
     if (!restaurantId) {
-      document.getElementById('stats').innerHTML = '<p class="muted">أضف مطعمًا أولًا من النموذج أعلاه.</p>';
+      document.getElementById('stats').innerHTML = '<p class="muted">لا يوجد مطعم مرتبط بحسابك بعد — تواصل مع المشرف العام.</p>';
       document.getElementById('menuList').innerHTML = '';
       document.getElementById('tables').innerHTML = '';
       document.getElementById('orders').innerHTML = '<p class="muted">لا توجد طلبات بعد.</p>';
@@ -207,25 +237,83 @@
 
     document.getElementById('orders').innerHTML = orders.length ? orders.map((o) => `
       <div class="card" style="margin-bottom:10px"><strong>طاولة ${o.table}</strong> · ${QR.timeOf(o.createdAt)} · <span class="pill ${o.status}">${QR.statusLabel(o.status)}</span> · ${QR.fmt(o.total)}<br><span class="muted">${o.items.map((i) => QR.esc(i.name) + ' ×' + i.qty + (i.addons && i.addons.length ? ' — إضافات: ' + QR.esc(QR.formatAddons(i)) : '')).join('، ')}</span></div>`).join('') : '<p class="muted">لا توجد طلبات بعد.</p>';
+
+    // قائمة الحسابات تُحدّث عند تغيير المطعم فقط، لا مع كل تحديث دوري
+    if (restaurantId !== lastStaffRestaurantId) {
+      lastStaffRestaurantId = restaurantId;
+      renderStaff();
+    }
   }
 
-  // --- مطعم جديد ---
-  window.addRestaurant = async () => {
-    const name = document.getElementById('restName').value.trim();
-    if (!name) return alert('أدخل اسم المطعم.');
+  // --- حسابات المطبخ والنادل ---
+  const STAFF_ROLE_LABEL = { manager: 'مدير مطعم', kitchen: 'مطبخ', waiter: 'نادل' };
+  async function renderStaff() {
+    if (!restaurantId) return;
+    let staff = [];
+    try { staff = await QR.getStaff(restaurantId); } catch (e) { staff = []; }
+    document.getElementById('staffList').innerHTML = staff.length ? staff.map((s) => `
+      <div class="card" style="margin-bottom:10px">
+        <div class="menu-item"><div><strong>${QR.esc(s.name)}</strong> <span class="muted">(${QR.esc(STAFF_ROLE_LABEL[s.role] || s.role)})</span><br>
+        <span class="muted" dir="ltr">${QR.esc(s.username)}</span></div>
+        <span class="pill ${s.isActive ? 'on' : 'off'}">${s.isActive ? 'مفعّل' : 'موقوف'}</span></div>
+        ${s.role !== 'manager' ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button class="btn ghost small" onclick="toggleStaff('${s.id}', ${s.isActive})">${s.isActive ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button>
+          <button class="btn ghost small" onclick="resetStaffPassword('${s.id}')">تعيين كلمة مرور جديدة</button>
+          <button class="btn ghost small" onclick="deleteStaff('${s.id}')">حذف الحساب</button>
+        </div>` : ''}
+      </div>`).join('') : '<p class="muted">لا توجد حسابات بعد — أنشئ حساب مطبخ ونادل من النموذج أعلاه.</p>';
+  }
+  window.createStaff = async () => {
+    const data = {
+      restaurantId,
+      role: document.getElementById('staffRole').value,
+      name: document.getElementById('staffName').value.trim(),
+      username: document.getElementById('staffUsername').value.trim(),
+      password: document.getElementById('staffPassword').value,
+    };
+    if (!restaurantId) return alert('اختر المطعم أولًا.');
+    if (!data.name || !data.username || !data.password) return alert('أكمل الاسم واسم الدخول وكلمة المرور.');
     try {
-      const r = await QR.addRestaurant({ name, description: document.getElementById('restDesc').value.trim(), phone: document.getElementById('restPhone').value.trim() });
-      document.getElementById('restName').value = ''; document.getElementById('restDesc').value = ''; document.getElementById('restPhone').value = '';
-      restaurantId = r.id;
-      await loadRestaurants(); render();
-    } catch (e) { alert('تعذّرت إضافة المطعم: ' + e.message); }
+      await QR.createStaff(data);
+      document.getElementById('staffName').value = '';
+      document.getElementById('staffUsername').value = '';
+      document.getElementById('staffPassword').value = '';
+      renderStaff();
+      alert('تم إنشاء الحساب بنجاح.');
+    } catch (e) { alert('تعذّر إنشاء الحساب: ' + e.message); }
+  };
+  window.toggleStaff = async (id, isActive) => {
+    try { await QR.updateStaff(id, { is_active: !isActive }); renderStaff(); }
+    catch (e) { alert('تعذّر تحديث الحساب: ' + e.message); }
+  };
+  window.resetStaffPassword = async (id) => {
+    const password = prompt('كلمة المرور الجديدة (8 أحرف على الأقل):');
+    if (!password) return;
+    try { await QR.updateStaff(id, { password }); alert('تم تعيين كلمة المرور الجديدة.'); }
+    catch (e) { alert('تعذّر تعيين كلمة المرور: ' + e.message); }
+  };
+  window.deleteStaff = async (id) => {
+    if (!confirm('حذف هذا الحساب نهائيًا؟')) return;
+    try { await QR.deleteStaff(id); renderStaff(); }
+    catch (e) { alert('تعذّر حذف الحساب: ' + e.message); }
+  };
+  window.changeMyPassword = async () => {
+    const current = document.getElementById('currentPassword').value;
+    const next = document.getElementById('newPassword').value;
+    if (!current || !next) return alert('أدخل كلمة المرور الحالية والجديدة.');
+    try {
+      await QR.changePassword(current, next);
+      document.getElementById('currentPassword').value = '';
+      document.getElementById('newPassword').value = '';
+      alert('تم تغيير كلمة المرور بنجاح.');
+    } catch (e) { alert('تعذّر تغيير كلمة المرور: ' + e.message); }
   };
 
   // --- تصنيفات وأصناف ---
   window.addCategory = async () => {
     const name = document.getElementById('catName').value.trim();
     if (!name) return alert('أدخل اسم التصنيف.');
-    if (!restaurantId) return alert('أضف مطعمًا أولًا.');
+    if (!restaurantId) return alert('اختر المطعم أولًا.');
     try {
       await QR.addCategory(restaurantId, name);
       document.getElementById('catName').value = '';
@@ -252,7 +340,7 @@
     const name = document.getElementById('itemName').value.trim();
     const price = Number(document.getElementById('itemPrice').value);
     if (!name || !price) return alert('أدخل الاسم والسعر.');
-    if (!restaurantId) return alert('أضف مطعمًا أولًا.');
+    if (!restaurantId) return alert('اختر المطعم أولًا.');
     try {
       await QR.addMenuItem({
         restaurantId, categoryId: document.getElementById('itemCat').value || null,
@@ -292,7 +380,7 @@
   window.addTable = async () => {
     const n = Number(document.getElementById('tableNumber').value);
     if (!n) return alert('أدخل رقم الطاولة.');
-    if (!restaurantId) return alert('أضف مطعمًا أولًا.');
+    if (!restaurantId) return alert('اختر المطعم أولًا.');
     try {
       await QR.addTable(restaurantId, n);
       document.getElementById('tableNumber').value = '';

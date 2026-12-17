@@ -10,7 +10,7 @@
 <header class="top">
   <div class="container">
     <a class="logo" href="/">[اسم المنصة]<small>منصة إدارة المطاعم عبر QR</small></a>
-    <nav><a href="/">الرئيسية</a><a href="/menu">القائمة</a><a href="/kitchen">المطبخ</a></nav>
+    <nav><a href="/">الرئيسية</a><a href="/menu">القائمة</a><a href="/kitchen">المطبخ</a> <span id="userChip"></span></nav>
   </div>
 </header>
 <main class="container">
@@ -34,6 +34,8 @@
   let restaurants = [];
 
   async function init() {
+    const user = await QR.mountUserChip();
+    if (user && user.restaurantId) restaurantId = user.restaurantId;
     if (!(await QR.isConfigured())) {
       document.getElementById('setupBanner').innerHTML =
         '<div class="card" style="border-color:#f59e0b;background:#fffbeb"><strong>قاعدة البيانات غير مُهيأة بعد.</strong><br><span class="muted">' + QR.SETUP_MSG + '</span></div>';
@@ -43,12 +45,13 @@
     const sel = document.getElementById('restSelect');
     if (!restaurants.length) {
       sel.innerHTML = '<option value="">لا توجد مطاعم بعد</option>';
-      document.getElementById('orders').innerHTML = '<p class="muted">لا توجد مطاعم بعد — أضف مطعمًا من لوحة المدير.</p>';
+      document.getElementById('orders').innerHTML = '<p class="muted">لا توجد مطاعم بعد — يضيف المشرف العام المطاعم من لوحته.</p>';
       document.getElementById('served').innerHTML = '<p class="muted">لم يتم تقديم أي طلب بعد.</p>';
       return;
     }
     if (!restaurants.find((r) => r.id === restaurantId)) restaurantId = restaurants[0].id;
     sel.innerHTML = restaurants.map((r) => `<option value="${r.id}" ${r.id === restaurantId ? 'selected' : ''}>${QR.esc(r.name)}</option>`).join('');
+    if (user && user.role !== 'super_admin') sel.disabled = true;
     sel.onchange = () => { restaurantId = sel.value; render(); };
     render();
   }

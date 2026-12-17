@@ -269,8 +269,8 @@
 
   async function renderTracking() {
     if (!restaurantId) return;
-    const all = await QR.getOrders(restaurantId);
-    const mine = all.filter((o) => String(o.table) === String(table)).slice(0, 3);
+    const all = await QR.getOrdersTrack(restaurantId, table);
+    const mine = all.slice(0, 3);
     document.getElementById('tracking').innerHTML = mine.length ? mine.map((o) => `
       <div class="card" style="margin-bottom:10px">
         <strong>طلب ${String(o.id).slice(0, 8)}</strong> · ${QR.timeOf(o.createdAt)} · <span class="pill ${o.status}">${QR.statusLabel(o.status)}</span>
