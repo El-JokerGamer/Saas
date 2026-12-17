@@ -373,39 +373,87 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST') {
         const body = await readBody(req);
         const items = Array.isArray(body.items) ? body.items : [];
-        if (!items.length) return sendJson(res, 400, { error: 'الطلب فارغ — أضف صنفًا واحدًا على الأقل' });
-        // الإجمالي يُحسب في الخادم: (السعر الأساسي + الإضافات) × الكمية لكل صنف
-        const total = items.reduce((s, it) => {
-          const addonsSum = (it.addons || []).reduce((a, x) => a + (Number(x.price) || 0), 0);
-          return s + ((Number(it.basePrice) || Number(it.price) || 0) + addonsSum) * (Number(it.qty) || 1);
-        }, 0);
+        if (!items.length || items.length > 50) return sendJson(res, 400, { error: 'الطلب فارغ أو أكبر من الحد المسموح — أضف من صنف إلى 50 صنفًا' });
+        // لا نثق بأي اسم أو سعر يرسله المتصفح: الخادم يقرأ الأصناف
+        // والإضافات من قاعدة البيانات ويحسب الإجمالي من أسعارها الحقيقية،
+        // حتى لا يستطيع العميل تعديل السعر قبل إرسال الطلب.
+        const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const restaurantId = String(body.restaurantId || '');
+        const tableNumber = Number(body.table);
+        if (!UUID_RE.test(restaurantId)) return sendJson(res, 400, { error: 'المطعم غير صحيح' });
+        if (!Number.isInteger(tableNumber) || tableNumber < 1 || tableNumber > 10000) {
+          return sendJson(res, 400, { error: 'رقم الطاولة غير صحيح' });
+        }
+        for (const it of items) {
+          const qty = Number(it.qty);
+          const addonIds = Array.isArray(it.addons) ? it.addons.map((a) => String((a && a.id) || '')) : [];
+          if (!UUID_RE.test(String(it.menuItemId || '')) || !Number.isInteger(qty) || qty < 1 || qty > 99
+              || addonIds.length > 20 || addonIds.some((id) => !UUID_RE.test(id))
+              || new Set(addonIds).size !== addonIds.length) {
+            return sendJson(res, 400, { error: 'بيانات أحد أصناف الطلب غير صحيحة' });
+          }
+          it._qty = qty;
+          it._addonIds = addonIds;
+        }
+        const restaurants = await sb(`restaurants?select=id,is_active&id=eq.${restaurantId}`);
+        if (!restaurants.length || restaurants[0].is_active === false) {
+          return sendJson(res, 400, { error: 'المطعم غير موجود أو غير مفعّل' });
+        }
+        const menuItemIds = [...new Set(items.map((it) => String(it.menuItemId)))];
+        const menuRows = await sb(
+          `menu_items?select=id,restaurant_id,name,price,is_available&id=in.(${menuItemIds.join(',')})&restaurant_id=eq.${restaurantId}`
+        );
+        const menuById = new Map(menuRows.map((r) => [r.id, r]));
+        const addonIdsAll = [...new Set(items.flatMap((it) => it._addonIds))];
+        const addonRowsDb = addonIdsAll.length ? await sb(
+          `menu_item_addons?select=id,menu_item_id,restaurant_id,name,price,is_active&id=in.(${addonIdsAll.join(',')})&restaurant_id=eq.${restaurantId}`
+        ) : [];
+        const addonById = new Map(addonRowsDb.map((r) => [r.id, r]));
+        let total = 0;
+        for (const it of items) {
+          const menuItem = menuById.get(String(it.menuItemId));
+          if (!menuItem || menuItem.is_available === false || !(num(menuItem.price) >= 0)) {
+            return sendJson(res, 400, { error: 'أحد الأصناف غير متاح في هذا المطعم' });
+          }
+          it._db = menuItem;
+          it._addonsDb = [];
+          let unitPrice = num(menuItem.price);
+          for (const addonId of it._addonIds) {
+            const addon = addonById.get(addonId);
+            if (!addon || addon.menu_item_id !== menuItem.id || addon.is_active === false || !(num(addon.price) >= 0)) {
+              return sendJson(res, 400, { error: 'إحدى الإضافات غير متاحة لهذا الصنف' });
+            }
+            it._addonsDb.push(addon);
+            unitPrice += num(addon.price);
+          }
+          it._unitPrice = unitPrice;
+          total += unitPrice * it._qty;
+        }
+        total = Math.round(total * 100) / 100;
         const orderRows = await sb('orders', {
           method: 'POST',
           body: JSON.stringify({
-            restaurant_id: body.restaurantId, table_number: Number(body.table) || 1,
-            status: 'new', total, note: body.note || '',
+            restaurant_id: restaurantId, table_number: tableNumber,
+            status: 'new', total, note: String(body.note || '').trim().slice(0, 500),
           }),
         });
         const order = orderRows[0];
         const itemRows = await sb('order_items', {
           method: 'POST',
-          body: JSON.stringify(items.map((it) => {
-            const addonsSum = (it.addons || []).reduce((a, x) => a + (Number(x.price) || 0), 0);
-            return {
-              order_id: order.id, restaurant_id: body.restaurantId,
-              menu_item_id: it.menuItemId || null, name: it.name,
-              price: (Number(it.basePrice) || Number(it.price) || 0) + addonsSum,
-              quantity: Number(it.qty) || 1,
-            };
-          })),
+          body: JSON.stringify(items.map((it) => ({
+            order_id: order.id, restaurant_id: restaurantId,
+            menu_item_id: it._db.id, name: it._db.name,
+            price: Math.round(it._unitPrice * 100) / 100,
+            quantity: it._qty,
+          }))),
         });
         // إضافات كل صنف تُحفظ في order_item_addons (نسخة بالاسم والسعر وقت الطلب)
         const addonRows = [];
         for (let k = 0; k < items.length; k++) {
-          for (const a of (items[k].addons || [])) {
+          for (const a of items[k]._addonsDb) {
             addonRows.push({
-              order_item_id: itemRows[k].id, addon_id: a.id || null,
-              addon_name: a.name, price: Number(a.price) || 0,
+              order_item_id: itemRows[k].id, addon_id: a.id,
+              addon_name: a.name, price: num(a.price),
             });
           }
         }
