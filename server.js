@@ -68,9 +68,13 @@ const SESSION_COOKIE = 'session';
 // Cloudflare حتى لا تختلف الجلسات بين الـ isolates). عند غيابه نشتق سرًا
 // ثابتًا من كلمة مرور المشرف حتى تبقى الجلسات صالحة بعد إعادة التشغيل،
 // وإن غاب الكل نولّد سرًا عشوائيًا لهذه العملية فقط.
-const SESSION_SECRET = process.env.SESSION_SECRET
-  || (ADMIN_PASSWORD ? crypto.createHash('sha256').update('session:' + ADMIN_PASSWORD).digest('hex') : '')
-  || crypto.randomBytes(32).toString('hex');
+let _sessionSecret = process.env.SESSION_SECRET
+  || (ADMIN_PASSWORD ? crypto.createHash('sha256').update('session:' + ADMIN_PASSWORD).digest('hex') : '');
+function sessionSecret() {
+  // توليد عشوائي كسول داخل معالج طلب — ممنوع في النطاق العام على Workers
+  if (!_sessionSecret) _sessionSecret = crypto.randomBytes(32).toString('hex');
+  return _sessionSecret;
+}
 if (!process.env.SESSION_SECRET) {
   console.warn('[auth] SESSION_SECRET غير مضبوط — اضبطه في .env (محليًا) أو كـ secret على Cloudflare.');
 }
@@ -253,14 +257,14 @@ function b64urlDecode(str) {
 // جلسة موقعة: base64url(JSON).base64url(HMAC-SHA256)
 function signSession(payload) {
   const body = b64url(JSON.stringify(payload));
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest();
+  const sig = crypto.createHmac('sha256', sessionSecret()).update(body).digest();
   return body + '.' + b64url(sig);
 }
 function verifySession(token) {
   try {
     const parts = String(token || '').split('.');
     if (parts.length !== 2) return null;
-    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(parts[0]).digest();
+    const expected = crypto.createHmac('sha256', sessionSecret()).update(parts[0]).digest();
     const given = b64urlDecode(parts[1]);
     if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return null;
     const payload = JSON.parse(b64urlDecode(parts[0]).toString('utf8'));
